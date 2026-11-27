@@ -1,5 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
+const { withEntitlementsPlist } = require("expo/config-plugins");
 const pkg = require("./package.json");
 const withAndroidAsyncStorageSize = require("./plugins/with-android-async-storage-size");
 const withAndroidOptionalCamera = require("./plugins/with-android-optional-camera");
@@ -10,6 +11,8 @@ const withAndroidScroll = require("./modules/paseo-scroll/app.plugin");
 const withAndroidDisplayMetrics = require("./modules/paseo-display-metrics/app.plugin");
 const { getNativeReleaseVersion } = require("./native-release-version");
 const appVariant = process.env.APP_VARIANT ?? "production";
+const personalBundleId =
+  appVariant === "development" && process.env.PASEO_IOS_PERSONAL_BUNDLE_ID?.trim();
 const isFdroidBuild = process.env.PASEO_FDROID_BUILD === "1";
 const isWatchdogBuild = process.env.PASEO_WATCHDOG_BUILD === "1";
 const isProfileBuild = process.env.PASEO_PROFILE_BUILD === "1";
@@ -98,6 +101,13 @@ const variants = {
 const variant = variants[appVariant] ?? variants.production;
 const nativeReleaseVersion = getNativeReleaseVersion(pkg.version);
 
+function withPersonalTeamSigning(config) {
+  return withEntitlementsPlist(config, (mod) => {
+    delete mod.modResults["aps-environment"];
+    return mod;
+  });
+}
+
 export default {
   expo: {
     name: variant.name,
@@ -114,7 +124,7 @@ export default {
         NSMicrophoneUsageDescription: "This app needs access to the microphone for voice commands.",
         ITSAppUsesNonExemptEncryption: false,
       },
-      bundleIdentifier: variant.packageId,
+      bundleIdentifier: personalBundleId || variant.packageId,
       ...(variant.googleServiceInfoPlist
         ? { googleServicesFile: variant.googleServiceInfoPlist }
         : {}),
@@ -143,6 +153,9 @@ export default {
       searchPaths: ["../../node_modules", "./node_modules"],
     },
     plugins: [
+      // Entitlement mods run in reverse registration order. Remove APNs after
+      // expo-notifications adds it, including when updating an existing iOS project.
+      ...(personalBundleId ? [withPersonalTeamSigning] : []),
       "./modules/paseo-hardware-keyboard/app.plugin",
       "expo-router",
       withPasteInput,

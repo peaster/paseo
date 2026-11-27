@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -94,6 +95,36 @@ it("allows all orientations on iPhone and iPad", async () => {
     await rm(root, { recursive: true, force: true });
   }
 }, 30_000);
+
+describe("iOS device signing", () => {
+  it.each([
+    ["development", "com.example.paseo", "com.example.paseo", undefined],
+    ["development", "", "sh.paseo.debug", "development"],
+    ["production", "com.example.paseo", "sh.paseo", "development"],
+  ] as const)(
+    "generates signing settings for %s with personal bundle ID '%s'",
+    (variant, personalId, bundleId, pushEnvironment) => {
+      const config = JSON.parse(
+        execFileSync(
+          process.execPath,
+          [requireFromExpo.resolve("expo/bin/cli"), "config", "--type", "introspect", "--json"],
+          {
+            cwd: __dirname,
+            env: {
+              ...process.env,
+              APP_VARIANT: variant,
+              PASEO_IOS_PERSONAL_BUNDLE_ID: personalId,
+              EXPO_NO_TELEMETRY: "1",
+            },
+            encoding: "utf8",
+          },
+        ),
+      );
+      expect(config.ios.bundleIdentifier).toBe(bundleId);
+      expect(config._internal.modResults.ios.entitlements["aps-environment"]).toBe(pushEnvironment);
+    },
+  );
+});
 
 // Scene startup is the integration boundary for the iOS keyboard window.
 describe("hardware keyboard scene integration", () => {

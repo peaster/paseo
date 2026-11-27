@@ -496,6 +496,12 @@ the build below fails at code signing and blames a _certificate_ instead. See
 [Signing needs a working Apple ID token in Xcode](#signing-needs-a-working-apple-id-token-in-xcode) before
 you start, not after it fails.
 
+For a free **Personal Team**, export a unique bundle identifier in your shell before prebuilding.
+For example, use `export PASEO_IOS_PERSONAL_BUNDLE_ID=com.yourname.paseo.debug` with your own
+name. In the development variant, this removes the push entitlement that a Personal Team cannot
+sign. Re-running prebuild updates an existing Xcode project in place. Select your Personal Team
+on the **Paseo Debug** app target and leave automatic signing enabled.
+
 ```bash
 cd packages/app
 npm --prefix ../.. run build:client
