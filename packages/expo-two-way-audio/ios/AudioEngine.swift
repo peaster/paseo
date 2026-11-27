@@ -11,6 +11,9 @@ class AudioEngine {
     public private(set) var voiceIOFormat: AVAudioFormat
     public private(set) var isRecording = false
     public private(set) var isSessionActive = false
+    // initialize() activates the session before JS starts capture. An exclusive session
+    // here would pause the music before hands-free mode could opt into mixing.
+    private var mixesWithOtherAudio = true
     
     public var onMicDataCallback: ((Data) -> Void)?
     public var onInputVolumeCallback: ((Float) -> Void)?
@@ -98,7 +101,11 @@ class AudioEngine {
         let session = AVAudioSession.sharedInstance()
 
         do {
-            try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP])
+            var options: AVAudioSession.CategoryOptions = [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP]
+            if mixesWithOtherAudio {
+                options.insert(.mixWithOthers)
+            }
+            try session.setCategory(.playAndRecord, mode: .voiceChat, options: options)
         } catch {
             print("Could not set the audio category: \(error.localizedDescription)")
         }
@@ -117,20 +124,15 @@ class AudioEngine {
         }
     }
 
-    func activateAudioSessionIfNeeded() {
-        guard !isSessionActive else { return }
+    private func activateAudioSessionIfNeeded(mixWithOthers: Bool) {
+        guard !isSessionActive || mixesWithOtherAudio != mixWithOthers else { return }
+        mixesWithOtherAudio = mixWithOthers
         setupAudioSession()
         checkEngineIsRunning()
     }
 
-    /// Hand the audio session back to the system.
-    ///
-    /// `.playAndRecord` + `.voiceChat` does not mix, so while it is active the user's
-    /// background music stays dead — including across backgrounding, because iOS
-    /// re-asserts whatever category the app last set when it returns to the foreground.
-    /// Releasing when we are neither capturing nor playing is what lets their music come
-    /// back; `.notifyOthersOnDeactivation` is what tells the other app to resume, and
-    /// dropping to `.ambient` means any implicit reactivation mixes instead of interrupting.
+    /// Release the voice route so headphones can return to music quality. The ambient
+    /// category also keeps foreground reactivation from interrupting another app.
     func releaseAudioSession() {
         // The native engine is a singleton shared by every JS-side engine wrapper, so it is the
         // only layer that knows whether *anything* is still using the session. Never release
@@ -162,6 +164,14 @@ class AudioEngine {
             print("Could not enable voice processing \(error)")
             return
         }
+        #if os(iOS)
+        if #available(iOS 17.0, *) {
+            input.voiceProcessingOtherAudioDuckingConfiguration = .init(
+                enableAdvancedDucking: true,
+                duckingLevel: .min
+            )
+        }
+        #endif
         
         avAudioEngine.inputNode.isVoiceProcessingInputMuted = !isRecording
         
@@ -238,7 +248,7 @@ class AudioEngine {
     }
     
     func playPCMData(_ pcmData: Data) {
-        activateAudioSessionIfNeeded()
+        activateAudioSessionIfNeeded(mixWithOthers: isRecording && mixesWithOtherAudio)
 
         // Looks like we don't get a proper AEC for the very first chunks of audio that we play.
         // To work around this, we will discard microphone input for the first few milliseconds.
@@ -306,7 +316,7 @@ class AudioEngine {
         input.isVoiceProcessingBypassed = bypass
     }
     
-    func toggleRecording(_ val: Bool) -> Bool {
+    func toggleRecording(_ val: Bool, mixWithOthers: Bool = true) -> Bool {
         isRecording = val
         if !isRecording {
             avAudioEngine.inputNode.isVoiceProcessingInputMuted = true
@@ -314,7 +324,7 @@ class AudioEngine {
             inputBuffer = [Float](repeating: 0, count: 2048)
             updateInputVolume()
         } else {
-            activateAudioSessionIfNeeded()
+            activateAudioSessionIfNeeded(mixWithOthers: mixWithOthers)
             avAudioEngine.inputNode.isVoiceProcessingInputMuted = false
         }
         print("Recording \(isRecording ? "started" : "stopped")")
@@ -339,9 +349,8 @@ class AudioEngine {
     }
 
     func resumeRecordingAndPlayer(){
-        activateAudioSessionIfNeeded()
+        isRecording = toggleRecording(true, mixWithOthers: mixesWithOtherAudio)
         self.checkEngineIsRunning()
-        isRecording = toggleRecording(true)
         speechPlayer.play()
     }
     

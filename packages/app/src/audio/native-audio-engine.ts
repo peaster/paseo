@@ -152,12 +152,7 @@ export function createNativeAudioEngine(
     await initializing;
   }
 
-  /**
-   * Release the OS audio session as soon as we are neither capturing nor playing.
-   * Holding it keeps the user's background music paused — on iOS the non-mixing
-   * `.playAndRecord` category survives backgrounding and is re-asserted on every
-   * foreground, so an unreleased session means their music never comes back.
-   */
+  // An idle voice session can leave Bluetooth headphones on the call route.
   function releaseSessionIfIdle(): void {
     if (!refs.initialized || refs.destroyed) {
       return;

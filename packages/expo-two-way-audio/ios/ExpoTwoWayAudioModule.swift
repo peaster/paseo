@@ -39,9 +39,7 @@ public class ExpoTwoWayAudioModule: Module {
             }
         }
 
-        // Safety net for the JS-driven release in `stopCapture`/`processQueue`: never leave
-        // the non-mixing `.playAndRecord` session active while backgrounded, or iOS
-        // re-asserts it on the next foreground and kills the user's music again.
+        // Also release an idle voice route if the app backgrounds before JS releases it.
         OnAppEntersBackground {
             guard self.audioEngine?.isRecording == false else { return }
             self.audioEngine?.releaseAudioSession()
@@ -60,7 +58,7 @@ public class ExpoTwoWayAudioModule: Module {
         }
 
         Function("startDictation") { () -> Bool in
-            let isRecording = self.audioEngine?.toggleRecording(true) ?? false
+            let isRecording = self.audioEngine?.toggleRecording(true, mixWithOthers: false) ?? false
             self.sendEvent(ON_RECORDING_CHANGE_EVENT_NAME, ["data": isRecording])
             return isRecording
         }

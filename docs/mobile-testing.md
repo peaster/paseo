@@ -393,26 +393,30 @@ Use browser/device automation to operate the app; the commands above only contro
 
 This fix requires a rebuilt native app. An OTA update on an older binary retains legacy capture.
 
+### Music during iOS hands-free voice
+
+Use a physical iPhone and a [fresh native build](#local-ios-device-builds). Try the phone speaker
+and Bluetooth earbuds separately. Using the earbuds' microphone can switch music to call quality
+for the duration of the session.
+
+1. Start a song with vocals in another app. Open Paseo and start hands-free voice. Listen for a
+   pause at startup and leave the song playing for a few seconds. Lyrics alone should not start a turn.
+2. Ask the agent a question over the song. Check the transcript and listen through a spoken reply.
+   Music should keep playing while the agent works. On iOS 17 and later, listen for a slight dip
+   during speech and a return in volume between turns.
+3. End voice mode. Check that Bluetooth music returns to its playback quality. Start and stop
+   dictation, then start hands-free voice again with music playing. Check that mixing works on
+   this second session as well.
+
 ### Releasing the audio session when idle
 
-Paseo must not hold the OS audio session once it is neither capturing nor playing, or the user's
-background music stays paused. On iOS this is not just a "while recording" problem: the
-`.playAndRecord`/`.voiceChat` category is non-mixing and survives backgrounding, and iOS re-asserts
-it every time the app returns to the foreground — so one dictation turn kills music for the life of
-the process, on every open, until the app is force-quit. Android holds
-`AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE` with the same effect. It must also reset
-`MODE_IN_COMMUNICATION` and clear the selected communication device; abandoning focus alone can
-leave Bluetooth earbuds on their narrow-band call route without an active microphone indicator.
+Voice mode and dictation share one native engine. Release the session when capture has stopped
+and playback has drained across both callers. On iOS, retaining the voice route can keep earbuds
+in call mode, and foregrounding can reactivate the last category. On Android, release audio focus,
+reset `MODE_IN_COMMUNICATION` and clear the selected communication device.
 
-`createAudioEngine` (`packages/app/src/voice/audio-engine.native.ts`) calls
-`releaseAudioSession()` whenever capture stops and the playback queue drains, and the iOS module
-also releases on `OnAppEntersBackground`. The native side re-guards on `isRecording` /
-`speechPlayer.isPlaying`, because the native engine is a singleton shared by multiple JS engine
-wrappers (voice provider + dictation) and only it knows the true state.
-
-This cannot be validated by a JS test — verify on a device: play music through Bluetooth earbuds,
-open Paseo, use dictation once, stop, and confirm the music resumes at full quality; then
-background/foreground the app and confirm it keeps playing at full quality.
+On a device, play music through Bluetooth earbuds, use dictation once and stop. Check that the music
+resumes at full quality and keeps playing when you background and foreground Paseo.
 
 ## Unistyles + Reanimated
 
