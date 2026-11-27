@@ -395,20 +395,24 @@ This fix requires a rebuilt native app. An OTA update on an older binary retains
 
 ### Music during iOS hands-free voice
 
-Use a physical iPhone and a [fresh native build](#local-ios-device-builds). Try the phone speaker
-and Bluetooth earbuds separately. Using the earbuds' microphone can switch music to call quality
-for the duration of the session.
+Use a physical iPhone with a [fresh native build](#local-ios-device-builds). Start with the
+built-in speaker. Play a familiar song with vocals and check the track shown in Control Center.
 
-1. Start a song with vocals in another app. Open a workspace in Paseo, open a new agent tab,
-   and tap the waveform in the empty composer. Check that voice mode opens without an initial
-   message. Listen for a pause in the music and leave the song playing for a few seconds. Lyrics
-   alone should not start a turn.
-2. Ask the agent a question over the song. Check the transcript and listen through a spoken reply.
-   Music should keep playing while the agent works. On iOS 17 and later, listen for a slight dip
-   during speech and a return in volume between turns.
-3. End voice mode. Check that Bluetooth music returns to its playback quality. Start and stop
-   dictation, then start hands-free voice again with music playing. Check that mixing works on
-   this second session as well.
+1. In a new agent tab, tap the waveform in the empty composer. Music should continue at the
+   same quality when the mic opens. Leave it playing for a few seconds and check that lyrics
+   alone do not start a turn.
+2. Ask a short question and listen through the reply. Check that the transcript contains your
+   words and that the reply does not trigger a new turn. Speaker echo cancellation in the
+   default audio mode depends on the iPhone model and iOS version.
+3. While hands-free is listening, pause, resume and skip the song in Control Center. Repeat
+   from the Lock Screen. Both players should still show the music app's track. Return to
+   Paseo and speak again.
+4. End voice, use dictation once, then restart voice with the song playing. Repeat with
+   Bluetooth earbuds and keep the phone within speaking distance. The stereo Bluetooth
+   playback route uses the phone mic.
+
+In the Xcode console, filter for `Paseo audio:`. The hands-free line should show
+`AVAudioSessionModeDefault`, `mix=true`, the selected output, and its hardware sample rate.
 
 ### Releasing the audio session when idle
 

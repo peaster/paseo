@@ -11,9 +11,13 @@ class AudioEngine {
     public private(set) var voiceIOFormat: AVAudioFormat
     public private(set) var isRecording = false
     public private(set) var isSessionActive = false
-    // initialize() activates the session before JS starts capture. An exclusive session
-    // here would pause the music before hands-free mode could opt into mixing.
     private var mixesWithOtherAudio = true
+    private var tapsInstalled = false
+    // Only the microphone tap uses this streaming converter.
+    private var inputConverter: AVAudioConverter?
+    private var resumeCaptureAfterInterruption = false
+    // Expo calls arrive on the JS thread. Route and interruption notifications arrive on main.
+    private let sessionLock = NSRecursiveLock()
     
     public var onMicDataCallback: ((Data) -> Void)?
     public var onInputVolumeCallback: ((Float) -> Void)?
@@ -64,25 +68,22 @@ class AudioEngine {
         engineConfigChangeObserver = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange,
             object: avAudioEngine,
-            queue: .main) { [weak self] _ in
-                self?.checkEngineIsRunning()
+            queue: nil) { [weak self] _ in
+                // Return to Core Audio before restarting or reconfiguring its graph.
+                DispatchQueue.main.async { [weak self] in self?.checkEngineIsRunning() }
             }
         sessionInterruptionObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification,
             object: AVAudioSession.sharedInstance(),
-            queue: .main) { [weak self] notification in
-                self?.handleAudioSessionInterruption(notification)
+            queue: nil) { [weak self] notification in
+                DispatchQueue.main.async { [weak self] in self?.handleAudioSessionInterruption(notification) }
             }
         mediaServicesResetObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.mediaServicesWereResetNotification,
             object: AVAudioSession.sharedInstance(),
-            queue: .main) { [weak self] _ in
-                self?.handleMediaServicesWereReset()
+            queue: nil) { [weak self] _ in
+                DispatchQueue.main.async { [weak self] in self?.handleMediaServicesWereReset() }
             }
-        
-        self.setupAudioSession()
-        self.setup()
-        self.start()
     }
     
     deinit {
@@ -97,55 +98,88 @@ class AudioEngine {
         }
     }
     
-    func setupAudioSession() {
+    private func activateAudioSessionIfNeeded(mixWithOthers: Bool) -> Bool {
+        if isSessionActive && mixesWithOtherAudio == mixWithOthers && avAudioEngine.isRunning {
+            return true
+        }
         let session = AVAudioSession.sharedInstance()
-
+        // A voice-processing I/O unit implicitly puts iOS into voiceChat mode, even
+        // if the app explicitly requests the default mode. Switch units while stopped.
+        avAudioEngine.stop()
         do {
-            var options: AVAudioSession.CategoryOptions = [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP]
-            if mixesWithOtherAudio {
-                options.insert(.mixWithOthers)
+            if mixWithOthers && !mixesWithOtherAudio && avAudioEngine.inputNode.isVoiceProcessingEnabled {
+                try avAudioEngine.inputNode.setVoiceProcessingEnabled(false)
             }
-            try session.setCategory(.playAndRecord, mode: .voiceChat, options: options)
-        } catch {
-            print("Could not set the audio category: \(error.localizedDescription)")
-        }
-
-        do {
-            try session.setPreferredSampleRate(voiceIOFormat.sampleRate)
-        } catch {
-            print("Could not set the preferred sample rate: \(error.localizedDescription)")
-        }
-
-        do {
+            let options: AVAudioSession.CategoryOptions = mixWithOthers
+                ? [.defaultToSpeaker, .mixWithOthers, .allowBluetoothA2DP]
+                : [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP]
+            try session.setCategory(.playAndRecord,
+                                    mode: mixWithOthers ? .default : .voiceChat,
+                                    options: options)
+            #if os(iOS)
+            if #available(iOS 18.2, *), mixWithOthers, session.isEchoCancelledInputAvailable {
+                // This input preference preserves the normal built-in speaker tuning.
+                do {
+                    try session.setPrefersEchoCancelledInput(true)
+                } catch {
+                    print("Echo-cancelled input unavailable: \(error)")
+                }
+            }
+            #endif
             try session.setActive(true)
             isSessionActive = true
+            mixesWithOtherAudio = mixWithOthers
+            let input = avAudioEngine.inputNode
+            if !mixWithOthers {
+                if !input.isVoiceProcessingEnabled {
+                    try input.setVoiceProcessingEnabled(true)
+                }
+                input.isVoiceProcessingInputMuted = !isRecording
+            }
+            if !tapsInstalled {
+                let hardwareFormat = input.inputFormat(forBus: 0)
+                guard hardwareFormat.sampleRate > 0, hardwareFormat.channelCount > 0 else {
+                    throw AudioEngineError.audioFormatError
+                }
+                installTaps()
+            }
+            try avAudioEngine.start()
+            let outputs = session.currentRoute.outputs.map { $0.portType.rawValue }
+            let mixing = session.categoryOptions.contains(.mixWithOthers)
+            print("Paseo audio: mode=\(session.mode.rawValue) mix=\(mixing) output=\(outputs) rate=\(session.sampleRate)")
+            return true
         } catch {
-            print("Could not set the audio session as active")
+            print("Could not start audio session: \(error)")
+            isRecording = false
+            speechPlayer.stop()
+            resetPendingPlayback()
+            deactivateSession()
+            return false
         }
-    }
-
-    private func activateAudioSessionIfNeeded(mixWithOthers: Bool) {
-        guard !isSessionActive || mixesWithOtherAudio != mixWithOthers else { return }
-        mixesWithOtherAudio = mixWithOthers
-        setupAudioSession()
-        checkEngineIsRunning()
     }
 
     /// Release the voice route so headphones can return to music quality. The ambient
     /// category also keeps foreground reactivation from interrupting another app.
     func releaseAudioSession() {
+        sessionLock.lock()
+        defer { sessionLock.unlock() }
         // The native engine is a singleton shared by every JS-side engine wrapper, so it is the
         // only layer that knows whether *anything* is still using the session. Never release
         // while capture or playback is live — the JS callers each only see their own queue.
         guard isSessionActive, !isRecording, !hasPendingPlayback else { return }
+        deactivateSession()
+    }
 
+    private func deactivateSession() {
         avAudioEngine.pause()
 
         let session = AVAudioSession.sharedInstance()
-        do {
-            try session.setActive(false, options: [.notifyOthersOnDeactivation])
-        } catch {
-            print("Could not deactivate the audio session: \(error.localizedDescription)")
+        if isSessionActive {
+            do {
+                try session.setActive(false, options: [.notifyOthersOnDeactivation])
+            } catch {
+                print("Could not deactivate the audio session: \(error.localizedDescription)")
+            }
         }
         do {
             try session.setCategory(.ambient, options: [.mixWithOthers])
@@ -156,46 +190,48 @@ class AudioEngine {
         isSessionActive = false
     }
 
-    func setup() {
+    private func installTaps() {
         let input = avAudioEngine.inputNode
-        do {
-            try input.setVoiceProcessingEnabled(true)
-        } catch {
-            print("Could not enable voice processing \(error)")
-            return
-        }
-        #if os(iOS)
-        if #available(iOS 17.0, *) {
-            input.voiceProcessingOtherAudioDuckingConfiguration = .init(
-                enableAdvancedDucking: true,
-                duckingLevel: .min
-            )
-        }
-        #endif
-        
-        avAudioEngine.inputNode.isVoiceProcessingInputMuted = !isRecording
-        
-        let output = avAudioEngine.outputNode
-        let mainMixer = avAudioEngine.mainMixerNode
-        
-        avAudioEngine.connect(speechPlayer, to: mainMixer, format: voiceIOFormat)
-        avAudioEngine.connect(mainMixer, to: output, format: voiceIOFormat)
-        
-        input.installTap(onBus: 0, bufferSize: 2048, format: voiceIOFormat) { [weak self] buffer, when in
-            // We don't do any input processing (no volume calculation or passing mic data to the callback) if discardRecording == true
-            // See comment in the playPCMData function
-            if self?.isRecording == true && self?.discardRecording == false {
-                self?.processMicrophoneBuffer(buffer)
-                self?.updateInputVolume()
-            }
+        // Leave the main mixer connected at the system's playback format. Only
+        // Paseo's speech player and the PCM we send to the daemon use 16 kHz mono.
+        avAudioEngine.connect(speechPlayer, to: avAudioEngine.mainMixerNode, format: voiceIOFormat)
+
+        inputConverter = nil
+        input.installTap(onBus: 0, bufferSize: 2048, format: nil) { [weak self] buffer, _ in
+            guard let self = self, self.isRecording, !self.discardRecording,
+                  let pcm = self.voiceBuffer(from: buffer) else { return }
+            self.processMicrophoneBuffer(pcm)
+            self.updateInputVolume()
         }
         
-        mainMixer.installTap(onBus: 0, bufferSize: 2048, format: voiceIOFormat) { [weak self] buffer, when in
+        speechPlayer.installTap(onBus: 0, bufferSize: 2048, format: voiceIOFormat) { [weak self] buffer, _ in
             self?.processOutputBuffer(buffer)
             self?.updateOutputVolume()
         }
         
-        avAudioEngine.prepare()
+        tapsInstalled = true
+    }
+
+    private func voiceBuffer(from input: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        if input.format == voiceIOFormat { return input }
+        if inputConverter?.inputFormat != input.format {
+            inputConverter = AVAudioConverter(from: input.format, to: voiceIOFormat)
+        }
+        let frames = ceil(Double(input.frameLength) * voiceIOFormat.sampleRate / input.format.sampleRate)
+        guard let converter = inputConverter, frames > 0,
+              let pcm = AVAudioPCMBuffer(pcmFormat: voiceIOFormat,
+                                         frameCapacity: AVAudioFrameCount(frames)) else { return nil }
+        var supplied = false
+        let status = converter.convert(to: pcm, error: nil) { _, inputStatus in
+            if supplied {
+                inputStatus.pointee = .noDataNow
+                return nil
+            }
+            supplied = true
+            inputStatus.pointee = .haveData
+            return input
+        }
+        return status != .error && pcm.frameLength > 0 ? pcm : nil
     }
     
     func processMicrophoneBuffer(_ buffer: AVAudioPCMBuffer) {
@@ -239,23 +275,13 @@ class AudioEngine {
         }
     }
     
-    func start() {
-        do {
-            try avAudioEngine.start()
-        } catch {
-            print("Could not start audio engine: \(error)")
-        }
-    }
-    
     func playPCMData(_ pcmData: Data) {
-        activateAudioSessionIfNeeded(mixWithOthers: isRecording && mixesWithOtherAudio)
+        sessionLock.lock()
+        defer { sessionLock.unlock() }
+        guard activateAudioSessionIfNeeded(mixWithOthers: isRecording && mixesWithOtherAudio) else { return }
 
-        // Looks like we don't get a proper AEC for the very first chunks of audio that we play.
-        // To work around this, we will discard microphone input for the first few milliseconds.
-        // This will give the AEC time to adapt to the playback audio.
-        // We achieve this by setting discardRecording to true for a short time (this doesn't actually mute the input). It's just not processed in the tap.
-        // Audio that is not processed by the input tap is not sent to the callback and therefore not sent to the server.
-        if !hasFirstInputBeenDiscarded {
+        // The voice-processing unit needs a short interval to adapt to its first playback.
+        if avAudioEngine.inputNode.isVoiceProcessingEnabled && !hasFirstInputBeenDiscarded {
             self.hasFirstInputBeenDiscarded = true
             self.discardRecording = true
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(discardFirstInputMillis)) {
@@ -288,12 +314,7 @@ class AudioEngine {
     private func createBuffer(from data: Data) -> AVAudioPCMBuffer? {
         let frameCount = UInt32(data.count) / 2 // 16-bit input = 2 bytes per frame
         
-        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32,
-                                   sampleRate: 16000,
-                                   channels: 1,
-                                   interleaved: false)!
-        
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount) else {
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: voiceIOFormat, frameCapacity: frameCount) else {
             return nil
         }
         
@@ -312,20 +333,28 @@ class AudioEngine {
     }
     
     func bypassVoiceProcessing(_ bypass: Bool) {
+        guard tapsInstalled, avAudioEngine.inputNode.isVoiceProcessingEnabled else { return }
         let input = avAudioEngine.inputNode
         input.isVoiceProcessingBypassed = bypass
     }
     
     func toggleRecording(_ val: Bool, mixWithOthers: Bool = true) -> Bool {
+        sessionLock.lock()
+        defer { sessionLock.unlock() }
+        resumeCaptureAfterInterruption = false
         isRecording = val
         if !isRecording {
-            avAudioEngine.inputNode.isVoiceProcessingInputMuted = true
+            if tapsInstalled && avAudioEngine.inputNode.isVoiceProcessingEnabled {
+                avAudioEngine.inputNode.isVoiceProcessingInputMuted = true
+            }
             // Reset input buffer, so that volume levels report 0
             inputBuffer = [Float](repeating: 0, count: 2048)
             updateInputVolume()
         } else {
-            activateAudioSessionIfNeeded(mixWithOthers: mixWithOthers)
-            avAudioEngine.inputNode.isVoiceProcessingInputMuted = false
+            guard activateAudioSessionIfNeeded(mixWithOthers: mixWithOthers) else { return false }
+            if avAudioEngine.inputNode.isVoiceProcessingEnabled {
+                avAudioEngine.inputNode.isVoiceProcessingInputMuted = false
+            }
         }
         print("Recording \(isRecording ? "started" : "stopped")")
         
@@ -349,8 +378,7 @@ class AudioEngine {
     }
 
     func resumeRecordingAndPlayer(){
-        isRecording = toggleRecording(true, mixWithOthers: mixesWithOtherAudio)
-        self.checkEngineIsRunning()
+        guard toggleRecording(true, mixWithOthers: mixesWithOtherAudio) else { return }
         speechPlayer.play()
     }
     
@@ -378,43 +406,49 @@ class AudioEngine {
     }
 
     func resumePlayback() {
-        if !speechPlayer.isPlaying {
+        if avAudioEngine.isRunning && !speechPlayer.isPlaying {
             speechPlayer.play()
             print("Playback resumed")
         }
     }
     
     private func checkEngineIsRunning() {
+        sessionLock.lock()
+        defer { sessionLock.unlock() }
         // Starting the engine implicitly reactivates the audio session. Never do that while the
         // session is released, or a stray configuration-change notification (which releasing
         // itself can trigger, since it changes the category) would silently grab the user's
         // audio back and undo the release.
-        guard isSessionActive else { return }
-        if !avAudioEngine.isRunning {
-            start()
+        guard isSessionActive, !avAudioEngine.isRunning else { return }
+        let wasRecording = isRecording
+        if !activateAudioSessionIfNeeded(mixWithOthers: mixesWithOtherAudio) && wasRecording {
+            onAudioInterruptionCallback?("blocked")
         }
     }
     
     private func handleAudioSessionInterruption(_ notification: Notification) {
+        sessionLock.lock()
+        defer { sessionLock.unlock() }
         guard let userInfo = notification.userInfo,
               let typeValue = userInfo[AVAudioSessionInterruptionTypeKey] as? UInt,
               let type = AVAudioSession.InterruptionType(rawValue: typeValue) else { return }
 
         switch type {
         case .began:
+            guard isSessionActive else { return }
+            let wasRecording = isRecording
             self.stopRecordingAndPlayer()
+            resumeCaptureAfterInterruption = wasRecording
             onAudioInterruptionCallback?("began")
         case .ended:
-            if let optionsValue = userInfo[AVAudioSessionInterruptionOptionKey] as? UInt {
-                let options = AVAudioSession.InterruptionOptions(rawValue: optionsValue)
-                if options.contains(.shouldResume) {
-                    // Interruption ended. Resume playback.
-                    self.resumeRecordingAndPlayer()
-                    onAudioInterruptionCallback?("ended")
-                } else {
-                    // Interruption ends. Don't resume playback.
-                    onAudioInterruptionCallback?("blocked")
-                }
+            guard resumeCaptureAfterInterruption else { return }
+            resumeCaptureAfterInterruption = false
+            let optionsValue = userInfo[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            if AVAudioSession.InterruptionOptions(rawValue: optionsValue).contains(.shouldResume),
+               toggleRecording(true, mixWithOthers: mixesWithOtherAudio) {
+                onAudioInterruptionCallback?("ended")
+            } else {
+                onAudioInterruptionCallback?("blocked")
             }
         @unknown default:
             fatalError("Unknown type: \(type)")
@@ -422,12 +456,22 @@ class AudioEngine {
     }
     
     private func handleMediaServicesWereReset() {
+        sessionLock.lock()
+        defer { sessionLock.unlock() }
+        let wasActive = isSessionActive
+        isSessionActive = false
         self.avAudioEngine.stop()
-        self.setup()
-        // Only bring the engine back up if we still own the session; otherwise wait until the
-        // next capture/playback reactivates it.
-        guard isSessionActive else { return }
-        self.start()
+        if tapsInstalled {
+            avAudioEngine.inputNode.removeTap(onBus: 0)
+            speechPlayer.removeTap(onBus: 0)
+            tapsInstalled = false
+        }
+        resetPendingPlayback()
+        guard wasActive else { return }
+        let wasRecording = isRecording
+        if !activateAudioSessionIfNeeded(mixWithOthers: mixesWithOtherAudio) && wasRecording {
+            onAudioInterruptionCallback?("blocked")
+        }
     }
     
     private func updateInputVolume() {
