@@ -50,7 +50,13 @@ export function resolveDraftTimeline(input: {
   cwd: string | null;
 }): DraftTimeline | null {
   const { pending, serverId, tabId, cwd } = input;
-  if (!pending || pending.serverId !== serverId || pending.lifecycle === "abandoned" || !cwd) {
+  if (
+    !pending ||
+    pending.startInVoiceMode ||
+    pending.serverId !== serverId ||
+    pending.lifecycle === "abandoned" ||
+    !cwd
+  ) {
     return null;
   }
   const hasContent =

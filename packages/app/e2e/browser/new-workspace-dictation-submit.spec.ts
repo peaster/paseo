@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "../support/fixtures";
+import { clickNewChat, gotoWorkspace } from "../support/helpers/launcher";
 import { gotoAppShell } from "../support/helpers/app";
 import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
 import {
@@ -53,7 +54,7 @@ function sendSessionMessage(
   ws.send(JSON.stringify({ type: "session", message }));
 }
 
-function enableDictationCapability(message: WebSocketMessage): WebSocketMessage {
+function enableSpeechCapability(message: WebSocketMessage, enableVoice = false): WebSocketMessage {
   const envelope = parseEnvelope(message);
   const payload = envelope?.message?.payload;
   if (
@@ -68,7 +69,10 @@ function enableDictationCapability(message: WebSocketMessage): WebSocketMessage 
   (payload as Record<string, unknown>).capabilities = {
     voice: {
       dictation: { enabled: true, reason: "" },
-      voice: { enabled: false, reason: "Realtime voice is disabled in this test." },
+      voice: {
+        enabled: enableVoice,
+        reason: enableVoice ? "" : "Realtime voice is disabled in this test.",
+      },
     },
   };
   return JSON.stringify(envelope);
@@ -90,6 +94,67 @@ async function installSyntheticMicrophone(page: Page): Promise<void> {
     });
   });
 }
+
+test("starts hands-free voice from a new chat without a first message", async ({ page }) => {
+  const workspace = await seedWorkspace({ repoPrefix: "hands-free-new-chat-" });
+  try {
+    await installSyntheticMicrophone(page);
+    let voiceAvailable = false;
+    const voiceTargets: string[] = [];
+    await page.routeWebSocket(daemonWsRoutePattern(), (ws) => {
+      const server = ws.connectToServer();
+      server.onMessage((message) => ws.send(enableSpeechCapability(message, voiceAvailable)));
+      ws.onMessage((message) => {
+        const request = sessionMessage(message);
+        if (request?.type === "set_voice_mode") {
+          if (request.enabled === true && typeof request.agentId === "string") {
+            voiceTargets.push(request.agentId);
+          }
+          sendSessionMessage(ws, {
+            type: "set_voice_mode_response",
+            payload: {
+              requestId: request.requestId,
+              enabled: request.enabled,
+              agentId: request.agentId ?? null,
+              accepted: true,
+              error: null,
+            },
+          });
+          return;
+        }
+        server.send(message);
+      });
+    });
+    await gotoWorkspace(page, workspace.workspaceId);
+    await clickNewChat(page);
+    const waveform = page.getByRole("button", { name: "Enable Voice mode", exact: true });
+    await waveform.click();
+    await expect(
+      page
+        .getByRole("alert")
+        .filter({ hasText: "Realtime voice is disabled in this test." })
+        .first(),
+    ).toBeVisible();
+    await expect(page.getByTestId(/^workspace-tab-agent_/)).toHaveCount(0);
+    voiceAvailable = true;
+    await page.reload();
+    await waveform.click();
+    await expect.poll(() => voiceTargets.length).toBe(1);
+    await expect(
+      page.getByTestId(`workspace-tab-agent_${voiceTargets[0]}`).filter({ visible: true }).first(),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Stop realtime voice and interrupt turn", exact: true }),
+    ).toBeVisible();
+    await workspace.client.waitForAgentUpsert(
+      voiceTargets[0]!,
+      (agent) => agent.status === "idle",
+      10_000,
+    );
+  } finally {
+    await workspace.cleanup();
+  }
+});
 
 async function installDictationFailureHarness(page: Page) {
   let resolveAudioChunk!: () => void;
@@ -157,7 +222,7 @@ async function installDictationFailureHarness(page: Page) {
       server.send(message);
     });
 
-    server.onMessage((message) => ws.send(enableDictationCapability(message)));
+    server.onMessage((message) => ws.send(enableSpeechCapability(message)));
   });
 
   return {

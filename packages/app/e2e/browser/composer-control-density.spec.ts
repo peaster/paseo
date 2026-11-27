@@ -292,9 +292,7 @@ test.describe("Composer toolbar rails on touch", () => {
 test.describe("Composer trailing disc on a new chat", () => {
   test.use({ isMobile: true, hasTouch: true, viewport: { width: 1024, height: 1366 } });
 
-  test("an empty draft holds a disabled send disc until there is something to send", async ({
-    page,
-  }) => {
+  test("an empty draft offers voice until there is something to send", async ({ page }) => {
     const workspace = await seedWorkspace({ repoPrefix: "composer-placeholder-send-" });
     try {
       await gotoWorkspace(page, workspace.workspaceId);
@@ -303,8 +301,11 @@ test.describe("Composer trailing disc on a new chat", () => {
         .getByTestId("message-input-root")
         .filter({ visible: true })
         .getByRole("button", { name: "Send message", exact: true });
-      await expect(send).toBeDisabled({ timeout: 30_000 });
+      const voice = page.getByRole("button", { name: VOICE_MODE, exact: true });
+      await expect(voice).toBeEnabled({ timeout: 30_000 });
+      await expect(send).toBeHidden();
       await fillComposerDraft(page, "Refactor the composer toolbar");
+      await expect(voice).toBeHidden();
       await expect(send).toBeEnabled();
     } finally {
       await workspace.cleanup();

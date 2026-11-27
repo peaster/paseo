@@ -12,6 +12,7 @@ import { createUserMessage, type UserMessageImageAttachment } from "@/types/stre
 import type { AgentAttachment } from "@getpaseo/protocol/messages";
 
 interface CreateAttempt {
+  startInVoiceMode?: true;
   clientMessageId: string;
   text: string;
   timestamp: Date;
@@ -74,6 +75,7 @@ interface CreateRequestResult<TCreateResult> {
 }
 
 interface SubmitContext {
+  startInVoiceMode?: true;
   text: string;
   attachments: ComposerAttachment[];
   cwd: string;
@@ -186,17 +188,19 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
 
         if (createResult.agentId) {
           updatePendingAgentId({ draftId, agentId: createResult.agentId });
-          handoffCreatedAgentMessageSubmission(
-            pendingServerId,
-            createResult.agentId,
-            createUserMessage({
-              clientMessageId: attempt.clientMessageId,
-              text: attempt.text,
-              timestamp: attempt.timestamp,
-              images: attempt.images,
-              attachments: attempt.attachments,
-            }),
-          );
+          if (!attempt.startInVoiceMode) {
+            handoffCreatedAgentMessageSubmission(
+              pendingServerId,
+              createResult.agentId,
+              createUserMessage({
+                clientMessageId: attempt.clientMessageId,
+                text: attempt.text,
+                timestamp: attempt.timestamp,
+                images: attempt.images,
+                attachments: attempt.attachments,
+              }),
+            );
+          }
           markPendingCreateLifecycle({ draftId, lifecycle: "sent" });
         }
 
@@ -228,7 +232,8 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
   );
 
   const handleCreateFromInput = useCallback(
-    async ({ text, attachments, cwd }: SubmitContext) => {
+    async (input: SubmitContext) => {
+      const { text, attachments, cwd, startInVoiceMode } = input;
       const existing = useCreateFlowStore.getState().pendingByDraftId[draftId];
       if (
         isSubmitting ||
@@ -256,16 +261,15 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
       const images = wirePayload.images;
 
       const hasAttachmentContent = images.length > 0 || wirePayload.attachments.length > 0;
-      if (!trimmedPrompt && !hasAttachmentContent && !allowEmptyText) {
+      if (!trimmedPrompt && !hasAttachmentContent && !allowEmptyText && !startInVoiceMode) {
         const error = new Error(t("composer.errors.initialPromptRequired"));
         dispatch({ type: "DRAFT_SET_ERROR", message: error.message });
         throw error;
       }
 
       const validationError = validateBeforeSubmit?.({
+        ...input,
         text: trimmedPrompt,
-        attachments,
-        cwd,
       });
       if (validationError) {
         const error = new Error(validationError);
@@ -274,6 +278,7 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
       }
 
       const attempt: CreateAttempt = {
+        startInVoiceMode,
         clientMessageId: `${draftId}:initial-message`,
         text: trimmedPrompt,
         timestamp: new Date(),
@@ -283,16 +288,11 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
 
       startCreateAttempt(attempt);
       setPendingCreateAttempt({
+        ...attempt,
         draftId,
         serverId: pendingServerId,
         agentId: null,
-        clientMessageId: attempt.clientMessageId,
-        text: attempt.text,
         timestamp: attempt.timestamp.getTime(),
-        ...(attempt.images && attempt.images.length > 0 ? { images: attempt.images } : {}),
-        ...(attempt.attachments && attempt.attachments.length > 0
-          ? { attachments: attempt.attachments }
-          : {}),
       });
 
       onCreateStart?.();

@@ -399,8 +399,10 @@ Use a physical iPhone and a [fresh native build](#local-ios-device-builds). Try 
 and Bluetooth earbuds separately. Using the earbuds' microphone can switch music to call quality
 for the duration of the session.
 
-1. Start a song with vocals in another app. Open Paseo and start hands-free voice. Listen for a
-   pause at startup and leave the song playing for a few seconds. Lyrics alone should not start a turn.
+1. Start a song with vocals in another app. Open a workspace in Paseo, open a new agent tab,
+   and tap the waveform in the empty composer. Check that voice mode opens without an initial
+   message. Listen for a pause in the music and leave the song playing for a few seconds. Lyrics
+   alone should not start a turn.
 2. Ask the agent a question over the song. Check the transcript and listen through a spoken reply.
    Music should keep playing while the agent works. On iOS 17 and later, listen for a slight dip
    during speech and a return in volume between turns.

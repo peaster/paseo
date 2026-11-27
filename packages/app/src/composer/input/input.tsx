@@ -187,6 +187,7 @@ export interface MessageInputProps {
   beforeVoiceContent?: React.ReactNode;
   /** The realtime voice mode button, which takes the trailing disc while there is nothing to send. */
   voiceModeContent?: React.ReactNode;
+  onStartVoice?: () => void;
   /** Primary action to render when the agent is active and the composer has no sendable content. */
   activeActionContent?: React.ReactNode;
   voiceServerId?: string;
@@ -952,49 +953,6 @@ function PrimaryAction({
   if (kind === "send") return <SendButtonTooltip {...sendButtonProps} />;
   return null;
 }
-interface ToggleRealtimeVoiceContext {
-  voice:
-    | {
-        isVoiceSwitching: boolean;
-        isVoiceModeForAgent: (serverId: string, agentId: string) => boolean;
-        startVoice: (serverId: string, agentId: string) => Promise<unknown>;
-      }
-    | null
-    | undefined;
-  voiceServerId: string | undefined;
-  voiceAgentId: string | undefined;
-  isConnected: boolean;
-  disabled: boolean;
-  isAgentRunning: boolean;
-  handleStopRealtimeVoice: () => Promise<unknown> | void;
-  toast: { error: (msg: string) => void };
-  interruptBeforeVoiceMessage: string;
-  exitFullscreen: () => void;
-}
-
-function toggleRealtimeVoiceImpl(ctx: ToggleRealtimeVoiceContext): void {
-  if (!ctx.voice || !ctx.voiceServerId || !ctx.voiceAgentId || !ctx.isConnected || ctx.disabled) {
-    return;
-  }
-  if (ctx.voice.isVoiceSwitching) return;
-  if (ctx.voice.isVoiceModeForAgent(ctx.voiceServerId, ctx.voiceAgentId)) {
-    void ctx.handleStopRealtimeVoice();
-    return;
-  }
-  if (ctx.isAgentRunning) {
-    ctx.toast.error(ctx.interruptBeforeVoiceMessage);
-    return;
-  }
-  ctx.exitFullscreen();
-  void ctx.voice.startVoice(ctx.voiceServerId, ctx.voiceAgentId).catch((error) => {
-    console.error("[MessageInput] Failed to start realtime voice", error);
-    const message = extractErrorMessage(error);
-    if (message && message.trim().length > 0) {
-      ctx.toast.error(message);
-    }
-  });
-}
-
 interface StartDictationContext {
   dictationUnavailableMessage: string | null | undefined;
   canStartDictation: () => boolean;
@@ -1757,30 +1715,31 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       }
     }, [client, isAgentRunning, isRealtimeVoiceForCurrentAgent, toast, voice, voiceAgentId]);
 
+    const { onStartVoice } = props;
     const handleToggleRealtimeVoiceShortcut = useCallback(() => {
-      toggleRealtimeVoiceImpl({
-        voice,
-        voiceServerId,
-        voiceAgentId,
-        isConnected,
-        disabled,
-        isAgentRunning,
-        handleStopRealtimeVoice,
-        toast,
-        interruptBeforeVoiceMessage: t("composer.voice.interruptBeforeVoice"),
-        exitFullscreen,
-      });
+      if (!mode.showVoice || !voice || !isConnected || disabled || voice.isVoiceSwitching) return;
+      if (isRealtimeVoiceForCurrentAgent) {
+        void handleStopRealtimeVoice();
+        return;
+      }
+      if (isAgentRunning) {
+        toast.error(t("composer.voice.interruptBeforeVoice"));
+        return;
+      }
+      exitFullscreen();
+      onStartVoice?.();
     }, [
-      disabled,
-      handleStopRealtimeVoice,
-      exitFullscreen,
-      isAgentRunning,
-      isConnected,
-      t,
-      toast,
+      mode.showVoice,
       voice,
-      voiceAgentId,
-      voiceServerId,
+      isConnected,
+      disabled,
+      isRealtimeVoiceForCurrentAgent,
+      handleStopRealtimeVoice,
+      isAgentRunning,
+      toast,
+      t,
+      exitFullscreen,
+      onStartVoice,
     ]);
 
     const minimizeInputHeight = useCallback(() => {

@@ -531,6 +531,7 @@ interface AttemptStartRealtimeVoiceArgs {
   voice: ReturnType<typeof useVoiceOptional>;
   isConnected: boolean;
   hasAgent: boolean;
+  onStartDraftVoice?: () => Promise<void>;
   serverId: string;
   agentId: string;
   toastErrorRef: { current: (message: string) => void };
@@ -538,10 +539,11 @@ interface AttemptStartRealtimeVoiceArgs {
 
 function attemptStartRealtimeVoice(args: AttemptStartRealtimeVoiceArgs): void {
   const { voice, isConnected, hasAgent, serverId, agentId, toastErrorRef } = args;
-  if (!voice || !isConnected || !hasAgent) return;
+  if (!voice || !isConnected) return;
   if (voice.isVoiceSwitching) return;
   if (voice.isVoiceModeForAgent(serverId, agentId)) return;
-  void voice.startVoice(serverId, agentId).catch((error) => {
+  const start = hasAgent ? voice.startVoice(serverId, agentId) : args.onStartDraftVoice?.();
+  void start?.catch((error) => {
     console.error("[Composer] Failed to start voice mode", error);
     const message = resolveErrorMessage(error);
     if (message && message.trim().length > 0) {
@@ -956,6 +958,7 @@ interface ComposerProps {
   workspaceId?: string | null;
   isPaneFocused: boolean;
   onSubmitMessage?: (payload: MessagePayload) => Promise<void>;
+  onStartDraftVoice?: () => Promise<void>;
   onClientSlashCommand?: (command: ClientSlashCommand) => Promise<void>;
   /** When true, the submit button is enabled even without text or images (e.g. external attachment selected). */
   hasExternalContent?: boolean;
@@ -1175,11 +1178,13 @@ interface ComposerVoiceModeButtonProps {
 /** Whether voice mode can take the trailing disc; MessageInput decides when it does. */
 function offersVoiceMode(input: {
   isVoiceModeForAgent: boolean;
-  hasAgent: boolean;
+  canStartVoice: boolean;
   isAgentRunning: boolean;
   showVoice: boolean;
 }): boolean {
-  return input.showVoice && !input.isVoiceModeForAgent && input.hasAgent && !input.isAgentRunning;
+  return (
+    input.showVoice && !input.isVoiceModeForAgent && input.canStartVoice && !input.isAgentRunning
+  );
 }
 
 function ComposerVoiceModeButton({
@@ -1292,6 +1297,7 @@ function ComposerContentImpl({
   serverId,
   workspaceId,
   onSubmitMessage,
+  onStartDraftVoice,
   onClientSlashCommand,
   hasExternalContent = false,
   allowEmptySubmit = false,
@@ -2071,15 +2077,26 @@ function ComposerContentImpl({
   const isVoiceModeForAgent = resolveIsVoiceModeForAgent(voice, serverId, agentId);
 
   const handleToggleRealtimeVoice = useCallback(() => {
+    if (!hasAgent && (textSource.getSnapshot().trim() || selectedAttachments.length > 0)) return;
     attemptStartRealtimeVoice({
       voice,
       isConnected,
       hasAgent,
+      onStartDraftVoice,
       serverId,
       agentId,
       toastErrorRef,
     });
-  }, [agentId, hasAgent, isConnected, serverId, voice]);
+  }, [
+    agentId,
+    hasAgent,
+    isConnected,
+    onStartDraftVoice,
+    selectedAttachments,
+    serverId,
+    textSource,
+    voice,
+  ]);
 
   const handleEditQueuedMessage = useCallback(
     (id: string) => {
@@ -2198,7 +2215,7 @@ function ComposerContentImpl({
     () =>
       offersVoiceMode({
         isVoiceModeForAgent,
-        hasAgent,
+        canStartVoice: hasAgent || Boolean(voice && onStartDraftVoice),
         isAgentRunning,
         showVoice: mode.showVoice,
       }) ? (
@@ -2218,6 +2235,8 @@ function ComposerContentImpl({
       toolbarGlyph,
       handleToggleRealtimeVoice,
       hasAgent,
+      onStartDraftVoice,
+      voice,
       isAgentRunning,
       isConnected,
       isVoiceModeForAgent,
@@ -2652,6 +2671,7 @@ function ComposerContentImpl({
                   leftContent={leftContent}
                   beforeVoiceContent={beforeVoiceContent}
                   voiceModeContent={voiceModeContent}
+                  onStartVoice={handleToggleRealtimeVoice}
                   activeActionContent={activeActionContent}
                   voiceServerId={serverId}
                   voiceAgentId={agentId}

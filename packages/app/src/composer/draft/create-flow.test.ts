@@ -4,6 +4,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
+import { useSessionStore } from "@/stores/session-store";
 import type { UserMessageImageAttachment } from "@/types/stream";
 import type { AgentAttachment } from "@getpaseo/protocol/messages";
 import { useDraftAgentCreateFlow, type DraftCreateAttempt } from "./create-flow";
@@ -11,6 +12,42 @@ import { useDraftAgentCreateFlow, type DraftCreateAttempt } from "./create-flow"
 describe("useDraftAgentCreateFlow", () => {
   beforeEach(() => {
     useCreateFlowStore.setState({ pendingByDraftId: {} });
+  });
+
+  it("creates an idle agent for voice without submitting an opening message", async () => {
+    const createRequest = vi.fn(async () => ({
+      agentId: "created-agent",
+      result: "created-agent",
+    }));
+    const onCreateSuccess = vi.fn();
+    const handoff = vi.spyOn(useSessionStore.getState(), "handoffCreatedAgentUserMessage");
+    try {
+      const { result } = renderHook(() =>
+        useDraftAgentCreateFlow({
+          draftId: "draft-voice",
+          getPendingServerId: () => "server-1",
+          buildDraftAgent: () => ({}),
+          createRequest,
+          onCreateSuccess,
+        }),
+      );
+      await act(async () => {
+        await result.current.handleCreateFromInput({
+          text: "",
+          attachments: [],
+          cwd: "/repo",
+          startInVoiceMode: true,
+        });
+      });
+      expect(createRequest).toHaveBeenCalledTimes(1);
+      expect(handoff).not.toHaveBeenCalled();
+      expect(onCreateSuccess).toHaveBeenCalledWith({
+        result: "created-agent",
+        attempt: expect.objectContaining({ startInVoiceMode: true, text: "" }),
+      });
+    } finally {
+      handoff.mockRestore();
+    }
   });
 
   it("renders a prepared new-workspace submission before continuing it", async () => {

@@ -1,5 +1,5 @@
 import type { ComposerOptionControls } from "@/agent-controls/option-controls";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import { Keyboard, StyleSheet as RNStyleSheet, View } from "react-native";
 import { useTranslation } from "react-i18next";
@@ -8,6 +8,9 @@ import { CHAT_COLUMN_RAIL_DATASET } from "@/chat-rail";
 import { useContainerWidthBelow } from "@/hooks/use-container-width";
 import invariant from "tiny-invariant";
 import { Composer } from "@/composer";
+import { useVoiceOptional } from "@/contexts/voice-context";
+import { useToast } from "@/contexts/toast-context";
+import { resolveVoiceUnavailableMessage } from "@/utils/server-info-capabilities";
 import { type ComposerEditingSession, useComposerFullscreen } from "@/composer/editing-session";
 import { ComposerImportPill } from "@/composer/draft/import-pill";
 import { COMPOSER_PILL_CLEARANCE } from "@/composer/pill-styles";
@@ -19,7 +22,7 @@ import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-
 import { buildWorkspaceDraftAgentConfig } from "@/screens/workspace/workspace-draft-agent-config";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
-import type { Agent } from "@/stores/session-store";
+import { useSessionStore, type Agent } from "@/stores/session-store";
 import { useWorkspaceFields } from "@/stores/session-store-hooks";
 import { useWorkspaceDraftSubmissionStore } from "@/stores/workspace-draft-submission-store";
 import { encodeImages } from "@/utils/encode-images";
@@ -139,7 +142,7 @@ function resolveDraftCreateConfig(input: {
 
 async function submitDraftCreateRequest(input: {
   draftId: string;
-  attempt: { clientMessageId: string };
+  attempt: DraftCreateAttempt;
   text: string;
   images?: UserMessageImageAttachment[];
   attachments?: unknown;
@@ -195,8 +198,9 @@ async function submitDraftCreateRequest(input: {
   const request = {
     config,
     workspaceId,
-    initialPrompt: text,
-    clientMessageId: attempt.clientMessageId,
+    ...(attempt.startInVoiceMode
+      ? {}
+      : { initialPrompt: text, clientMessageId: attempt.clientMessageId }),
     ...(Object.keys(composerState.metadata).length > 0 ? { metadata: composerState.metadata } : {}),
     ...(imagesData && imagesData.length > 0 ? { images: imagesData } : {}),
     ...(attachmentsArray && attachmentsArray.length > 0 ? { attachments: attachmentsArray } : {}),
@@ -319,6 +323,15 @@ export function WorkspaceDraftComposer({
   onOpenImportSheet,
 }: WorkspaceDraftComposerProps) {
   const { t } = useTranslation();
+  const voice = useVoiceOptional();
+  const toast = useToast();
+  const focused = useRef(false);
+  useLayoutEffect(() => {
+    focused.current = isPaneFocused;
+    return () => {
+      focused.current = false;
+    };
+  }, [isPaneFocused]);
   const client = useHostRuntimeClient(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
   const workspaceFields = useWorkspaceFields(serverId, workspaceId, (w) => ({
@@ -379,6 +392,7 @@ export function WorkspaceDraftComposer({
     }
     return {
       clientMessageId: pendingCreateAttempt.clientMessageId,
+      startInVoiceMode: pendingCreateAttempt.startInVoiceMode,
       text: pendingCreateAttempt.text,
       timestamp: new Date(pendingCreateAttempt.timestamp),
       ...(pendingCreateAttempt.images && pendingCreateAttempt.images.length > 0
@@ -430,14 +444,21 @@ export function WorkspaceDraftComposer({
       getPendingServerId: () => serverId,
       initialAttempt: initialCreateAttempt,
       allowEmptyText: allowsEmptyAutoSubmit,
-      validateBeforeSubmit: ({ text, attachments }) => {
+      validateBeforeSubmit: ({ text, attachments, startInVoiceMode }) => {
+        if (startInVoiceMode) {
+          const reason = resolveVoiceUnavailableMessage({
+            serverInfo: useSessionStore.getState().sessions[serverId]?.serverInfo,
+            mode: "voice",
+          });
+          if (reason) return reason;
+        }
         const allowsEmptyDraftText = shouldAllowEmptyDraftText({
           allowsEmptyAutoSubmit,
           attachments,
         });
         return validateDraftSubmission({
           text,
-          allowsEmptyAutoSubmit: allowsEmptyDraftText,
+          allowsEmptyAutoSubmit: allowsEmptyDraftText || startInVoiceMode === true,
           composerState,
           autoSubmitConfig,
           workspaceDirectory: draftWorkingDirectory,
@@ -482,13 +503,31 @@ export function WorkspaceDraftComposer({
           selectModelMessage: t("workspaceSetup.errors.selectModel"),
         });
       },
-      onCreateSuccess: ({ result }) => {
+      onCreateSuccess: ({ result, attempt }) => {
+        // Retargeting unmounts the draft. Check focus before the handoff so leaving the
+        // draft while creation is in flight cannot turn on the microphone later.
+        const startVoice = attempt.startInVoiceMode && focused.current;
         clearDraftInput("sent");
         clearWorkspaceAttachments({ scopeKey: draftAttachmentScopeKey });
         useWorkspaceDraftSubmissionStore.getState().clearDraftSetup({ draftId });
         onCreated(result);
+        if (startVoice) {
+          void voice?.startVoice(serverId, result.id).catch((error: unknown) => {
+            toast.error(error instanceof Error ? error.message : String(error));
+          });
+        }
       },
     });
+  const startDraftVoice = useCallback(
+    () =>
+      handleCreateFromInput({
+        text: "",
+        attachments: [],
+        cwd: composerState.workingDir,
+        startInVoiceMode: true,
+      }),
+    [composerState.workingDir, handleCreateFromInput],
+  );
   const isReadyForPendingAutoSubmit = Boolean(
     pendingAutoSubmit &&
     draftInput.isHydrated &&
@@ -577,6 +616,9 @@ export function WorkspaceDraftComposer({
         workspaceId={workspaceId}
         isPaneFocused={isPaneFocused}
         onSubmitMessage={handleCreateFromInput}
+        onStartDraftVoice={
+          draftInput.isHydrated && !pendingAutoSubmit ? startDraftVoice : undefined
+        }
         isSubmitLoading={isSubmitting}
         blurOnSubmit={true}
         textSource={draftInput.textSource}
