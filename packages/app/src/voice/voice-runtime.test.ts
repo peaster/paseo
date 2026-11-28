@@ -170,6 +170,7 @@ describe("voice runtime", () => {
       expect(runtime.getSnapshot().phase).toBe("playing");
       expect(adapter.audioPlayed).not.toHaveBeenCalled();
     });
+    expect(vi.mocked(engine.play).mock.calls[0][0].purpose).toBe("reply");
 
     runtime.handleAudioOutput(
       "server-1",
@@ -273,7 +274,8 @@ describe("voice runtime", () => {
     expect(engine.play).not.toHaveBeenCalled();
 
     await vi.advanceTimersByTimeAsync(1);
-    expect(engine.play).toHaveBeenCalled();
+    expect(vi.mocked(engine.play).mock.calls[0][0]).toMatchObject({ type: CUE_MIME_TYPE });
+    expect(vi.mocked(engine.play).mock.calls[0][0].purpose).toBeUndefined();
   });
 
   it("does not restart the thinking tone from local detection jitter while waiting", async () => {

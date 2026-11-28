@@ -2574,6 +2574,9 @@ export const ja: TranslationResources = {
       saveError: "メタデータ生成を更新できません",
     },
     voice: {
+      volume: "音声の音量",
+      preview: "音声プレビュー",
+      play: "再生",
       offline: "音声を設定するには、このホストに接続してください。",
       updateHost: "音声を設定するには、ホストを更新してください。",
       saveError: "音声設定を更新できませんでした",

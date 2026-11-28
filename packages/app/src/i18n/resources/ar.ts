@@ -2584,6 +2584,9 @@ export const ar: TranslationResources = {
       saveError: "تعذر تحديث إنشاء البيانات الوصفية",
     },
     voice: {
+      volume: "مستوى صوت الردود",
+      preview: "معاينة الصوت",
+      play: "تشغيل",
       offline: "اتصل بهذا المضيف لضبط الصوت.",
       updateHost: "حدّث المضيف لضبط الصوت.",
       saveError: "تعذّر تحديث إعدادات الصوت",

@@ -24,6 +24,7 @@ export interface TwoWayAudioModule {
   tearDown(): void;
   toggleRecording(value: boolean): boolean;
   startDictation(): boolean;
+  isRecording(): boolean;
   releaseAudioSession(): void;
   playPCMData(data: Uint8Array): void;
   getMicrophonePermissionsAsync(): Promise<MicrophonePermission>;
@@ -44,12 +45,13 @@ export interface TwoWayAudioModule {
 
 export interface NativeAudioEngineDeps {
   native: TwoWayAudioModule & Parameters<typeof playPcm16>[3];
+  prepareSpeech?(audio: AudioPlaybackSource): Promise<{ bytes: Uint8Array; type: string }>;
   /** Plays encoded audio (wav, mp3, ...) through the platform player. */
   playEncodedAudio(
     bytes: Uint8Array,
     mimeType: string,
     signal: AbortSignal,
-    context: { isCaptureActive(): boolean },
+    context: { isCaptureActive(): boolean; mixWithOthers: boolean },
   ): Promise<number>;
 }
 
@@ -80,17 +82,19 @@ export function createNativeAudioEngine(
     captureActive: boolean;
     muted: boolean;
     destroyed: boolean;
+    previewing: boolean;
   } = {
     initialized: false,
     captureActive: false,
     muted: false,
     destroyed: false,
+    previewing: false,
   };
 
   const microphoneSubscription = native.addExpoTwoWayAudioEventListener(
     "onMicrophoneData",
     (event: { data: Uint8Array }) => {
-      if (!refs.captureActive || refs.muted) {
+      if (!refs.captureActive || refs.muted || refs.previewing) {
         return;
       }
       const pcm = event.data;
@@ -191,16 +195,26 @@ export function createNativeAudioEngine(
   }
 
   async function playAudio(audio: AudioPlaybackSource, signal: AbortSignal): Promise<number> {
-    const bytes = new Uint8Array(await audio.arrayBuffer());
+    const { bytes, type } =
+      audio.purpose && deps.prepareSpeech
+        ? await deps.prepareSpeech(audio)
+        : { bytes: new Uint8Array(await audio.arrayBuffer()), type: audio.type };
     if (signal.aborted) throw new Error("Playback stopped");
-    if (audio.type.startsWith("audio/pcm")) {
+    if (type.startsWith("audio/pcm")) {
       await ensureInitialized();
       if (signal.aborted) throw new Error("Playback stopped");
-      return playPcm16(bytes, audio.type, signal, native);
+      return playPcm16(bytes, type, signal, native);
     }
-    return deps.playEncodedAudio(bytes, audio.type, signal, {
-      isCaptureActive: () => refs.captureActive,
-    });
+    refs.previewing = audio.purpose === "voicePreview";
+    try {
+      return await deps.playEncodedAudio(bytes, type, signal, {
+        // Dictation may own capture through another wrapper of this native module.
+        isCaptureActive: () => refs.captureActive || (refs.previewing && native.isRecording()),
+        mixWithOthers: refs.previewing,
+      });
+    } finally {
+      refs.previewing = false;
+    }
   }
   const playback = createPlaybackQueue(playAudio, releaseSessionIfIdle);
 

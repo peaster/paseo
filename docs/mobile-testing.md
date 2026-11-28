@@ -411,6 +411,11 @@ built-in speaker. Play a familiar song with vocals and check the track shown in 
    Bluetooth earbuds and keep the phone within speaking distance. The stereo Bluetooth
    playback route uses the phone mic.
 
+To test relative volume, keep the song and the iPhone volume fixed. Open Settings → General →
+Voice mode, select 0, +3, then +6 dB under Voice volume, and play the same voice preview each
+time. Listen for louder speech without distortion or a dip in the song. Reopen Paseo and
+check that a spoken reply uses the saved level and the waiting tone stays at its usual level.
+
 In the Xcode console, filter for `Paseo audio:`. The hands-free line should show
 `AVAudioSessionModeDefault`, `mix=true`, the selected output, and its hardware sample rate.
 

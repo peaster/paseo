@@ -2682,6 +2682,9 @@ export const en = {
       saveError: "Unable to update metadata generation",
     },
     voice: {
+      volume: "Voice volume",
+      preview: "Voice preview",
+      play: "Play",
       offline: "Connect to this host to configure voice.",
       updateHost: "Update the host to configure voice.",
       saveError: "Unable to update voice settings",

@@ -2591,6 +2591,9 @@ export const ptBR: TranslationResources = {
       saveError: "Não foi possível atualizar a geração de metadados",
     },
     voice: {
+      volume: "Volume da voz",
+      preview: "Prévia da voz",
+      play: "Reproduzir",
       offline: "Conecte-se a este host para configurar a voz.",
       updateHost: "Atualize o host para configurar a voz.",
       saveError: "Não foi possível atualizar as configurações de voz",

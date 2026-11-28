@@ -2606,6 +2606,9 @@ export const es: TranslationResources = {
       saveError: "No se pudo actualizar la generación de metadatos",
     },
     voice: {
+      volume: "Volumen de voz",
+      preview: "Muestra de voz",
+      play: "Reproducir",
       offline: "Conéctate a este host para configurar la voz.",
       updateHost: "Actualiza el host para configurar la voz.",
       saveError: "No se pudo actualizar la configuración de voz",

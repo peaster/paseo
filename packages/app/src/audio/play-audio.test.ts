@@ -1,9 +1,75 @@
-import { expect, test } from "vitest";
+import { readFileSync } from "node:fs";
+import { expect, test, vi } from "vitest";
+import { parsePcm16Wav } from "@/utils/pcm16-wav";
 import { createPlayAudio } from "./play-audio";
 import { playPcm16, parsePcmSampleRate, resampleToPcm16 } from "./pcm";
 import { playFile, type FilePlaybackStatus, type FilePlayer } from "./file-playback";
+import { applySpeechGain, renderSpeechVolume } from "./speech-volume";
 
 const source = { base64: "UklGRg==", mimeType: "audio/wav" };
+
+test("speech gain raises quiet speech at both levels and limits isolated peaks without clipping", () => {
+  const samples = new Int16Array(4800).fill(4000);
+  samples[2400] = -32000;
+  const speech = new Uint8Array(samples.buffer);
+  expect(applySpeechGain(speech, 24000, 0)).toBe(speech);
+  for (const db of [3, 6] as const) {
+    const boosted = new Int16Array(applySpeechGain(speech, 24000, db).buffer);
+    const quietLevel = Math.round(4000 * 10 ** (db / 20));
+    expect(boosted[0]).toBe(quietLevel);
+    expect(boosted[2399]).toBeLessThan(quietLevel);
+    expect(Math.abs(boosted[2400])).toBe(Math.round(32767 * 10 ** (-1 / 20)));
+    expect(boosted[4799]).toBe(quietLevel);
+    expect(boosted.length).toBe(samples.length);
+  }
+  expect(samples[0]).toBe(4000);
+});
+
+test("the bundled voice preview and a PCM reply have the same gain at every level", async () => {
+  const file = new URL("../../assets/audio/voice-volume-preview.wav", import.meta.url);
+  const buffer = Uint8Array.from(readFileSync(file)).buffer;
+  const original = parsePcm16Wav(buffer)!;
+  function rms(samples: Int16Array) {
+    return Math.sqrt(samples.reduce((sum, value) => sum + value * value, 0) / samples.length);
+  }
+  const decodeFile = vi.fn();
+  let lastRms = 0;
+  for (const volume of ["original", "louder", "loudest"] as const) {
+    const preview = await renderSpeechVolume({ buffer, type: "audio/wav", volume, decodeFile });
+    const reply = await renderSpeechVolume({
+      buffer: original.samples.slice().buffer,
+      type: `audio/pcm;rate=${original.sampleRate}`,
+      volume,
+      decodeFile,
+    });
+    const wav = parsePcm16Wav(Uint8Array.from(preview.bytes).buffer)!;
+    expect(wav.sampleRate).toBe(original.sampleRate);
+    expect(Buffer.from(wav.samples.buffer).equals(reply.bytes)).toBe(true);
+    const level = rms(wav.samples);
+    expect(level).toBeGreaterThan(lastRms);
+    lastRms = level;
+  }
+  expect(decodeFile).not.toHaveBeenCalled();
+});
+
+test("compressed speech is decoded only when a boost is selected", async () => {
+  const buffer = new Uint8Array([1, 2, 3]).buffer;
+  const decodeFile = vi
+    .fn()
+    .mockResolvedValue({ sampleRate: 16000, samples: new Int16Array([1200]) });
+  const compressed = { buffer, type: "audio/mpeg", decodeFile };
+  const original = await renderSpeechVolume({ ...compressed, volume: "original" });
+  expect(original.bytes.buffer).toBe(buffer);
+  expect(original.type).toBe(compressed.type);
+  expect(decodeFile).not.toHaveBeenCalled();
+  const boosted = await renderSpeechVolume({ ...compressed, volume: "loudest" });
+  expect(decodeFile).toHaveBeenCalledWith(new Uint8Array(buffer), compressed.type);
+  expect(boosted.type).toBe("audio/wav");
+  const wav = parsePcm16Wav(Uint8Array.from(boosted.bytes).buffer)!;
+  expect(wav.sampleRate).toBe(16000);
+  expect(wav.samples[0]).toBe(Math.round(1200 * 10 ** (6 / 20)));
+});
+
 test("passes RPC file bytes to the shared engine and awaits completion", async () => {
   const owner = new AbortController();
   let finish!: () => void;

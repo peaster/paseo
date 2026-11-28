@@ -49,6 +49,7 @@ import { TerminalSection } from "@/screens/settings/terminal/terminal-section";
 import { ChatSection } from "@/screens/settings/chat/chat-section";
 import { SidebarNavSection } from "@/screens/settings/sidebar/sidebar-nav-section";
 import { SendingSection } from "@/screens/settings/general/sending-section";
+import { VoiceVolumeSection } from "@/screens/settings/general/voice-volume-section";
 import {
   useAppSettings,
   useSettings,
@@ -1519,6 +1520,7 @@ export default function SettingsScreen({ view }: SettingsScreenProps) {
           return (
             <>
               <GeneralSection settings={settings} handleLanguageChange={handleLanguageChange} />
+              <VoiceVolumeSection />
               {isDesktopApp ? <IntegrationsSection /> : null}
             </>
           );

@@ -24,6 +24,7 @@ import {
   type SidebarRowItems,
 } from "@/components/sidebar/display-preferences/row-items";
 import { isNative } from "@/constants/platform";
+import type { SpeechVolume } from "@/audio/speech-volume";
 import {
   DEFAULT_CONTENT_MAX_WIDTH,
   FONT_SIZE,
@@ -85,6 +86,7 @@ export type ContentWidthPreset = z.infer<typeof contentWidthPresetSchema>;
 type ContentWidth = ContentWidthPreset | number;
 
 export interface AppSettings {
+  speechVolume: SpeechVolume;
   theme: ThemePreference;
   /** Which contributed theme `theme: "plugin"` selects. */
   pluginThemeId: string | null;
@@ -150,6 +152,7 @@ export interface Settings extends AppSettings {
 }
 
 export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
+  speechVolume: "louder",
   theme: DEFAULT_THEME_PREFERENCE,
   pluginThemeId: null,
   language: "system",
@@ -230,6 +233,9 @@ const DEFAULT_STORED_APP_SETTINGS = {
 
 const StoredAppSettingsSchema = z
   .looseObject({
+    speechVolume: z
+      .enum(["original", "louder", "loudest"])
+      .catch(DEFAULT_CLIENT_SETTINGS.speechVolume),
     theme: ThemePreferenceSchema.catch(DEFAULT_THEME_PREFERENCE),
     pluginThemeId: z.string().nullable().catch(null),
     language: z

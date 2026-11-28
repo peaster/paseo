@@ -3,6 +3,28 @@ export interface Pcm16Wav {
   samples: Int16Array;
 }
 
+export function encodeMonoPcm16Wav(pcm: Uint8Array, sampleRate: number): Uint8Array {
+  const wav = new Uint8Array(44 + pcm.byteLength);
+  const header = new DataView(wav.buffer);
+  function chunk(offset: number, name: string) {
+    for (let i = 0; i < name.length; i++) wav[offset + i] = name.charCodeAt(i);
+  }
+  chunk(0, "RIFF");
+  header.setUint32(4, wav.byteLength - 8, true);
+  chunk(8, "WAVEfmt ");
+  header.setUint32(16, 16, true);
+  header.setUint16(20, 1, true);
+  header.setUint16(22, 1, true);
+  header.setUint32(24, sampleRate, true);
+  header.setUint32(28, sampleRate * 2, true);
+  header.setUint16(32, 2, true);
+  header.setUint16(34, 16, true);
+  chunk(36, "data");
+  header.setUint32(40, pcm.byteLength, true);
+  wav.set(pcm, 44);
+  return wav;
+}
+
 export function parsePcm16Wav(buffer: ArrayBuffer): Pcm16Wav | null {
   if (buffer.byteLength < 44) {
     return null;

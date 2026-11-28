@@ -45,6 +45,25 @@ function makeDeps(
 }
 
 describe("loadAppSettingsFromStorage", () => {
+  it("loads speech volume on relaunch and defaults older or invalid preferences locally", async () => {
+    const deps = makeDeps();
+    expect((await loadAppSettingsFromStorage(deps)).speechVolume).toBe("louder");
+    await saveAppSettings({
+      queryClient: new QueryClient(),
+      deps,
+      updates: { speechVolume: "loudest" },
+    });
+    expect((await loadAppSettingsFromStorage(deps)).speechVolume).toBe("loudest");
+    await deps.storage.setItem(
+      APP_SETTINGS_KEY,
+      JSON.stringify({ speechVolume: 100, vimKeybindings: true }),
+    );
+    expect(await loadAppSettingsFromStorage(deps)).toMatchObject({
+      speechVolume: "louder",
+      vimKeybindings: true,
+    });
+  });
+
   it("persists file panel associations, including panels absent from this host", async () => {
     const deps = makeDeps();
     const queryClient = new QueryClient();

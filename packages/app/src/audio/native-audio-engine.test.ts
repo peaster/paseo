@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import type { AudioEngineCallbacks } from "./audio-engine-types";
 import { createNativeAudioEngine, type NativeAudioEngineDeps } from "./native-audio-engine";
 
@@ -29,6 +29,7 @@ function fakeTwoWayAudio({
       if (value) engine.sessionActive = true;
       return value;
     },
+    isRecording: () => engine?.recording ?? false,
     startDictation() {
       if (!engine || !captureAvailable) return false;
       engine.recording = true;
@@ -71,6 +72,77 @@ function deps(native: NativeAudioEngineDeps["native"]): NativeAudioEngineDeps {
     playEncodedAudio: async () => 0,
   };
 }
+
+test("reply gain runs only on speech and standalone previews mix without starting a microphone", async () => {
+  const fake = fakeTwoWayAudio();
+  const source = {
+    type: "audio/wav",
+    size: 2,
+    arrayBuffer: async () => new Uint8Array([1, 0]).buffer,
+  };
+  const prepareSpeech = vi
+    .fn()
+    .mockResolvedValue({ bytes: new Uint8Array([2, 0]), type: source.type });
+  const played: Array<{ sample: number; mixing: boolean; recording: boolean }> = [];
+  const engine = createNativeAudioEngine(
+    {
+      native: fake.native,
+      prepareSpeech,
+      async playEncodedAudio(bytes, _type, _signal, context) {
+        played.push({
+          sample: bytes[0],
+          mixing: context.mixWithOthers,
+          recording: context.isCaptureActive(),
+        });
+        return 1;
+      },
+    },
+    recordingCallbacks,
+  );
+  await engine.play(source);
+  await engine.play({ ...source, purpose: "voicePreview" });
+  expect(fake.calls.initialize).toBe(0);
+  await engine.startCapture();
+  await engine.play({ ...source, purpose: "reply" });
+  expect(prepareSpeech).toHaveBeenCalledTimes(2);
+  expect(played).toEqual([
+    { sample: 1, mixing: false, recording: false },
+    { sample: 2, mixing: true, recording: false },
+    { sample: 2, mixing: false, recording: true },
+  ]);
+  await engine.destroy();
+});
+
+test("a preview respects a dictation session held by another engine, including after a playback failure", async () => {
+  const fake = fakeTwoWayAudio();
+  const dictation = createNativeAudioEngine(deps(fake.native), recordingCallbacks, {
+    captureMode: "dictation",
+  });
+  await dictation.startCapture();
+  const playEncodedAudio = vi
+    .fn<NativeAudioEngineDeps["playEncodedAudio"]>()
+    .mockRejectedValueOnce(new Error("Playback failed"))
+    .mockImplementation(async (_bytes, _type, _signal, context) => {
+      expect(context.isCaptureActive()).toBe(true);
+      expect(context.mixWithOthers).toBe(true);
+      return 1;
+    });
+  const engine = createNativeAudioEngine(
+    { native: fake.native, playEncodedAudio },
+    recordingCallbacks,
+  );
+  const source = {
+    purpose: "voicePreview" as const,
+    type: "audio/wav",
+    size: 2,
+    arrayBuffer: async () => new ArrayBuffer(2),
+  };
+  await expect(engine.play(source)).rejects.toThrow("Playback failed");
+  await expect(engine.play(source)).resolves.toBe(1);
+  expect(fake.calls.initialize).toBe(1);
+  await engine.destroy();
+  await dictation.destroy();
+});
 
 // Issue #4147: on iPhone, voice mode failed with "Android audio focus is unavailable"
 // after the dictation engine was destroyed.

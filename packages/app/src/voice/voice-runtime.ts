@@ -2,7 +2,7 @@ import { Buffer } from "buffer";
 import type { AgentStreamEventPayload, SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import { resolveVoiceUnavailableMessage } from "@/utils/server-info-capabilities";
 import type { DaemonServerInfo } from "@/stores/session-store";
-import type { AudioEngine } from "@/audio";
+import type { AudioEngine, AudioPlaybackSource } from "@/audio";
 import {
   THINKING_TONE_NATIVE_PCM_BASE64,
   THINKING_TONE_NATIVE_PCM_DURATION_MS,
@@ -95,7 +95,7 @@ type AudioOutputPayload = Extract<SessionOutboundMessage, { type: "audio_output"
 interface StreamingPlaybackChunk {
   id: string;
   chunkIndex: number;
-  source: { arrayBuffer(): Promise<ArrayBuffer>; size: number; type: string };
+  source: AudioPlaybackSource;
 }
 
 interface StreamingPlaybackGroup {
@@ -270,16 +270,14 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
     return Buffer.from(base64, "base64");
   }
 
-  function toPlaybackSource(
-    bytes: Uint8Array,
-    format: string,
-  ): { arrayBuffer(): Promise<ArrayBuffer>; size: number; type: string } {
+  function toPlaybackSource(bytes: Uint8Array, format: string): AudioPlaybackSource {
     let mimeType: string;
     if (format === "pcm") mimeType = "audio/pcm;rate=24000;bits=16";
     else if (format === "mp3") mimeType = "audio/mpeg";
     else mimeType = `audio/${format}`;
 
     return {
+      purpose: "reply",
       size: bytes.byteLength,
       type: mimeType,
       async arrayBuffer() {

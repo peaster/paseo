@@ -9,6 +9,10 @@ export function playPCMData(audioData: Uint8Array) {
   return ExpoTwoWayAudioModule.playPCMData(audioData);
 }
 
+export async function decodeSpeechFileIOS(source: string, destination: string): Promise<void> {
+  await ExpoTwoWayAudioModule.decodeSpeechFileIOS(source, destination);
+}
+
 export function bypassVoiceProcessing(bypass: boolean) {
   return ExpoTwoWayAudioModule.bypassVoiceProcessing(bypass);
 }

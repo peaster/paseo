@@ -2606,6 +2606,9 @@ export const fr: TranslationResources = {
       saveError: "Impossible de mettre à jour la génération de métadonnées",
     },
     voice: {
+      volume: "Volume de la voix",
+      preview: "Aperçu de la voix",
+      play: "Écouter",
       offline: "Connectez-vous à cet hôte pour configurer la voix.",
       updateHost: "Mettez à jour l'hôte pour configurer la voix.",
       saveError: "Impossible de mettre à jour les réglages vocaux",

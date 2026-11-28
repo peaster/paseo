@@ -6,6 +6,7 @@ export interface AudioEngineCallbacks {
 }
 
 export interface AudioPlaybackSource {
+  purpose?: "reply" | "voicePreview";
   arrayBuffer(): Promise<ArrayBuffer>;
   size: number;
   type: string;

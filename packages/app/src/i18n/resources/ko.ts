@@ -2560,6 +2560,9 @@ export const ko: TranslationResources = {
       saveError: "메타데이터 생성을 업데이트할 수 없습니다",
     },
     voice: {
+      volume: "음성 볼륨",
+      preview: "음성 미리 듣기",
+      play: "재생",
       offline: "음성을 설정하려면 이 호스트에 연결하세요.",
       updateHost: "음성을 설정하려면 호스트를 업데이트하세요.",
       saveError: "음성 설정을 업데이트할 수 없습니다",

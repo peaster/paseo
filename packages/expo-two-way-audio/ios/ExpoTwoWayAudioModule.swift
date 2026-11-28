@@ -1,4 +1,5 @@
 import ExpoModulesCore
+import AVFoundation
 
 let ON_MIC_DATA_EVENT_NAME = "onMicrophoneData"
 let ON_INPUT_VOLUME_LEVEL_EVENT_NAME = "onInputVolumeLevelData"
@@ -50,11 +51,7 @@ public class ExpoTwoWayAudioModule: Module {
         }
 
         Function("isRecording") { () -> Bool in
-            guard let audioEngine = self.audioEngine else {
-                print("AudioEngine not initialized")
-                return false
-            }
-            return audioEngine.isRecording
+            return self.audioEngine?.isRecording ?? false
         }
 
         Function("startDictation") { () -> Bool in
@@ -124,6 +121,22 @@ public class ExpoTwoWayAudioModule: Module {
 
         Function("playPCMData") { (pcmData: Data) in
             self.audioEngine?.playPCMData(pcmData)
+        }
+
+        // Decode compressed replies without reconfiguring the recording or music session.
+        AsyncFunction("decodeSpeechFileIOS") { (source: URL, destination: URL) throws in
+            let input = try AVAudioFile(forReading: source, commonFormat: .pcmFormatInt16, interleaved: true)
+            let format = input.processingFormat
+            let output = try AVAudioFile(forWriting: destination, settings: format.settings,
+                                         commonFormat: .pcmFormatInt16, interleaved: true)
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096) else {
+                throw AudioEngine.AudioEngineError.audioFormatError
+            }
+            while true {
+                try input.read(into: buffer, frameCount: buffer.frameCapacity)
+                if buffer.frameLength == 0 { break }
+                try output.write(from: buffer)
+            }
         }
 
         Function("bypassVoiceProcessing") { (bypass: Bool) in
